@@ -56,3 +56,4 @@ include = ["dengine*"]
 dengine-simulate = "dengine.bin.simulation:_cli"
 dengine-validate = "dengine.bin.validate_config:main"
 dengine-serve = "dengine.bin.serve:_main"
+dengine-client = "dengine.bin.client:_main"

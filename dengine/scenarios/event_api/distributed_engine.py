@@ -35,6 +35,7 @@ class DistributedEngine(SyncEngine[GenericClient]):
         self._clients: Dict[str, GenericClient] = {}
         self._max_communication_rounds = sys.maxsize
 
+        # Training and testing data are per-client since the user can load multiple configs at a time
         self._test_data_mapping: Dict[str, SupervisedDataset] = {}
         self._train_data_mapping: Dict[str, SupervisedDataset] = {}
         self._partitioning_mapping: Dict[str, TYPE_DATASET_PARTITIONING] = {}
@@ -85,6 +86,28 @@ class DistributedEngine(SyncEngine[GenericClient]):
             k: data_partitions for k in new_clients.keys()
         })
 
+    @property
+    def remote_URLS(self):
+        return [x.url for x in self._peers]
+
+    @property
+    def training_data(self):
+        raise AttributeError(
+            "Distributed engines support multiple configurations simultaneously; access 'training_data' on an individual client instead."
+        )
+
+    @property
+    def test_data(self):
+        raise AttributeError(
+            "Distributed engines support multiple configurations simultaneously; access 'test_data' on an individual client instead."
+        )
+
+    @property
+    def partitioning(self):
+        raise AttributeError(
+            "Distributed engines support multiple configurations simultaneously; access 'partitioning' on an individual client or configuration instead."
+        )
+
     def _client_step(self, timestamp: datetime, client: GenericClient):
         with client_on_device_context(client, self._device):
             client.update(
@@ -93,19 +116,35 @@ class DistributedEngine(SyncEngine[GenericClient]):
             if not self._disable_testing:
                 client.test(timestamp.timestamp(), self._test_data_mapping[client.UUID])
 
-    def get_all_clients(self) -> Sequence[GenericClient]:
+    def get_all_clients(self, depth: Optional[int] = None) -> Sequence[GenericClient]:
         local_clients = list(self.clients.values())
+        if depth == 0:
+            return local_clients
+        elif depth:
+            depth -= 1
+
         remote_clients = []
         for r_engine in self._peers:
             remote_clients.extend(
-                r_engine.get_all_clients()
+                r_engine.list_all_clients(depth)
             )
         return [*local_clients, *remote_clients]
 
+    def add_remote_engines(self, URLs: Sequence[str]) -> List[RemoteEngine]:
+        for url in URLs:
+            if url in self.remote_URLS:
+                raise ValueError(f"Already binded: {url}")
+        engines = [RemoteEngine(url) for url in URLs]
+        self._peers.extend(engines)
+        return engines
 
-def get_local_clients(engine: SyncEngine):
-    return [c for c in engine.get_all_clients() if not isinstance(c, RemoteClient)]
+    def get_remote_engines(self) -> List[RemoteEngine]:
+        return self._peers
 
 
-def get_remote_clients(engine: SyncEngine):
-    return [c for c in engine.get_all_clients() if isinstance(c, RemoteClient)]
+def get_local_clients(engine: DistributedEngine):
+    return [c for c in engine.get_all_clients(depth=0) if not isinstance(c, RemoteClient)]
+
+
+def get_remote_clients(engine: DistributedEngine, depth: Optional[int] = None):
+    return [c for c in engine.get_all_clients(depth) if isinstance(c, RemoteClient)]
